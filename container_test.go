@@ -8,8 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-
-
 func TestContainer_New(t *testing.T) {
 	container := New()
 	assert.NotNil(t, container)

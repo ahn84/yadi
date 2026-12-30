@@ -7,8 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-
-
 func TestGlobalFunctions(t *testing.T) {
 	t.Run("bind and resolve simple", func(t *testing.T) {
 		Clear() // Ensure clean state
