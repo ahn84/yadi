@@ -11,7 +11,33 @@ func Bind(resolver interface{}, options ...BindOption) error {
 // BindAs registers a factory function in the global container under type T instead of its return type.
 // It is a shorthand for Bind(resolver, append(options, As[T]())...).
 func BindAs[T any](resolver interface{}, options ...BindOption) error {
-	return global.Bind(resolver, append(options, As[T]())...)
+	return bindAs[T](global, resolver, options)
+}
+
+// BindValue registers an existing value under type T in the global container.
+// T is inferred from the static type of value; to bind it as an interface, name the type:
+// BindValue[Database](db).
+func BindValue[T any](value T, options ...BindOption) error {
+	return bindValue(global, value, options)
+}
+
+// Get returns an instance of T from the global container.
+// Call it where the application is assembled, not inside constructors: dependencies
+// resolved there are invisible to cycle detection and can deadlock.
+func Get[T any]() (T, error) {
+	return get[T](global, "")
+}
+
+// GetNamed returns a named instance of T from the global container.
+// Like Get, it must not be called inside constructors.
+func GetNamed[T any](name string) (T, error) {
+	return get[T](global, name)
+}
+
+// GetAll returns all instances of T, named and unnamed, from the global container.
+// The result is empty if there are none. Like Get, it must not be called inside constructors.
+func GetAll[T any]() ([]T, error) {
+	return getAll[T](global)
 }
 
 // Resolve returns an instance from the global container by setting the value of the provided pointer.

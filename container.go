@@ -156,52 +156,49 @@ func (c *Container) Resolve(target interface{}) error {
 // ResolveNamed returns a named instance by setting the value of the provided pointer.
 // The target must be a pointer to the type you want to resolve.
 func (c *Container) ResolveNamed(target interface{}, name string) error {
-	c.lock.RLock()
-	defer c.lock.RUnlock()
-
 	targetValue := reflect.ValueOf(target)
 	if targetValue.Kind() != reflect.Ptr {
 		return fmt.Errorf("target must be a pointer")
 	}
-
-	targetType := targetValue.Elem().Type()
-
-	// Try to find a binding for the target type directly.
-	if bindings, exists := c.bindings[targetType]; exists {
-		if binding, exists := bindings[name]; exists {
-			if err := c.checkCycles(binding); err != nil {
-				return err
-			}
-			instance, err := binding.resolve(c)
-			if err != nil {
-				return err
-			}
-			targetValue.Elem().Set(reflect.ValueOf(instance))
-			return nil
-		}
+	if targetValue.IsNil() {
+		return fmt.Errorf("target must be a non-nil pointer")
 	}
 
-	// If the target is a struct, and we didn't find a binding,
-	// try to find a binding for a pointer to the target type.
-	if targetType.Kind() == reflect.Struct {
-		ptrType := reflect.PtrTo(targetType)
-		if bindings, exists := c.bindings[ptrType]; exists {
-			if binding, exists := bindings[name]; exists {
-				if err := c.checkCycles(binding); err != nil {
-					return err
-				}
-				instance, err := binding.resolve(c)
-				if err != nil {
-					return err
-				}
-				// instance is a pointer, so we dereference it.
-				targetValue.Elem().Set(reflect.ValueOf(instance).Elem())
-				return nil
-			}
-		}
+	instance, err := c.instance(targetValue.Elem().Type(), name)
+	if err != nil {
+		return err
+	}
+	targetValue.Elem().Set(reflect.ValueOf(instance))
+	return nil
+}
+
+// instance resolves the binding registered under t and name.
+// If t is a struct type without a binding, it falls back to a copy of what *t resolves to.
+func (c *Container) instance(t reflect.Type, name string) (any, error) {
+	c.lock.RLock()
+	defer c.lock.RUnlock()
+
+	b, exists := c.bindings[t][name]
+	deref := false
+	if !exists && t.Kind() == reflect.Struct {
+		b, exists = c.bindings[reflect.PointerTo(t)][name]
+		deref = true
+	}
+	if !exists {
+		return nil, fmt.Errorf("no binding found for type %s with name '%s'", t.String(), name)
 	}
 
-	return fmt.Errorf("no binding found for type %s with name '%s'", targetType.String(), name)
+	if err := c.checkCycles(b); err != nil {
+		return nil, err
+	}
+	value, err := b.resolve(c)
+	if err != nil {
+		return nil, err
+	}
+	if deref {
+		return reflect.ValueOf(value).Elem().Interface(), nil
+	}
+	return value, nil
 }
 
 // ResolveAll returns all instances of a given type by setting the value of the provided pointer.

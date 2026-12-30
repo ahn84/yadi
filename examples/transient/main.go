@@ -34,23 +34,19 @@ func main() {
 		return &SimpleCounter{}
 	})
 
-	var c1 Counter
-	di.Resolve(&c1)
+	c1, _ := di.Get[Counter]()
 	c1.Increment()
 	fmt.Printf("Singleton counter 1: %d\n", c1.Count())
 
-	var c2 Counter
-	di.Resolve(&c2)
+	c2, _ := di.Get[Counter]()
 	c2.Increment()
 	fmt.Printf("Singleton counter 2: %d\n", c2.Count())
 
-	var tc1 Counter
-	di.ResolveNamed(&tc1, "transient")
+	tc1, _ := di.GetNamed[Counter]("transient")
 	tc1.Increment()
 	fmt.Printf("Transient counter 1: %d\n", tc1.Count())
 
-	var tc2 Counter
-	di.ResolveNamed(&tc2, "transient")
+	tc2, _ := di.GetNamed[Counter]("transient")
 	tc2.Increment()
 	fmt.Printf("Transient counter 2: %d\n", tc2.Count())
 }

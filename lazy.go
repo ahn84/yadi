@@ -12,9 +12,7 @@ type Lazy[T any] struct {
 
 // Resolve resolves the dependency.
 func (l *Lazy[T]) Resolve() (T, error) {
-	var instance T
-	err := l.Container.Resolve(&instance)
-	return instance, err
+	return get[T](l.Container, "")
 }
 
 func isLazy(t reflect.Type) bool {

@@ -14,6 +14,8 @@ This document describes how YADI (package `di`, module `github.com/ahn84/yadi`) 
 | File | Contents |
 | --- | --- |
 | `container.go` | `Container`, `binding`, bind options, binding and resolution logic |
+| `typed.go` | Generic functions behind `Get*`, `BindAs` and `BindValue` |
+| `generic.go` | The same operations as generic methods on `*Container`; Go 1.27 or later only |
 | `global.go` | Package-level functions that delegate to a shared global container |
 | `lazy.go` | `Lazy[T]` deferred dependency type |
 | `examples/` | Runnable programs, one per feature |
@@ -54,6 +56,8 @@ Bindings are keyed by **type**, then by **name**. The unnamed binding uses the e
 
 `BindTransient`, `BindNamed` and `BindNamedTransient` just prepend options and call `Bind`. Options are applied in order, so a later option overrides an earlier one.
 
+`BindValue[T]` binds the constructor `func() T { return value }`, so values need no special handling elsewhere. It rejects a nil interface value right away instead of on first resolve.
+
 `bind` then runs these steps while holding the container's write lock:
 
 1. **Check the shape.** The resolver must be a function with one or two return values. If there are two, the second is treated as an `error`.
@@ -66,11 +70,14 @@ Bindings are keyed by **type**, then by **name**. The unnamed binding uses the e
 
 ### Explicit resolution
 
-`Resolve(&target)` is `ResolveNamed(&target, "")`. `ResolveNamed`:
+There are two forms, and both go through `Container.instance(type, name)`:
 
-1. Requires `target` to be a pointer and uses its element type as the key.
-2. Looks up `bindings[elemType][name]`, resolves it, and assigns the result through reflection.
-3. **Struct fallback.** If the target is a struct type with no binding, it looks for a binding of the pointer type `*T` and copies the dereferenced value. This lets `var s Service` resolve a `func() *Service` binding.
+- **Typed:** `Get[T]()` and `GetNamed[T](name)` return `(T, error)`.
+- **Pointer:** `Resolve(&target)` and `ResolveNamed(&target, name)` require a non-nil pointer, use its element type as the key, and assign the result through reflection.
+
+`instance` looks up `bindings[type][name]` and resolves it. **Struct fallback:** if the type is a struct with no binding, it looks for a binding of the pointer type `*T` and copies the dereferenced value. This lets `Get[Service]()` resolve a `func() *Service` binding.
+
+The typed form uses a type assertion, which avoids reflection and an allocation. The assertion fails when `As[T]` bound a type that is assignable but not identical to `T` (for example `func()` bound as a named func type). In that case the value already resolved is assigned through reflection. It isn't resolved again, since that would call a transient constructor twice.
 
 `binding.resolve` handles the lifetime:
 
@@ -81,7 +88,7 @@ Bindings are keyed by **type**, then by **name**. The unnamed binding uses the e
 
 ### Cycle detection
 
-Before resolving a top-level binding (in `ResolveNamed`, in `ResolveAll` for each binding, and in an eager `bind`), `checkCycles` walks the dependency graph from it by depth-first search. It follows the **unnamed** binding of each parameter type, skips `Lazy[T]` parameters, and skips missing dependencies, which are reported during resolution. If the walk returns to a binding already on the current path, it fails with:
+Before resolving a top-level binding (in `instance`, in `ResolveAll` for each binding, and in an eager `bind`), `checkCycles` walks the dependency graph from it by depth-first search. It follows the **unnamed** binding of each parameter type, skips `Lazy[T]` parameters, and skips missing dependencies, which are reported during resolution. If the walk returns to a binding already on the current path, it fails with:
 
 ```
 circular dependency detected: di.cycleB -> di.cycleC -> di.cycleB
@@ -102,15 +109,15 @@ The check is static: it reports a cycle even if some bindings in it are singleto
 - A `Lazy[T]` parameter gets a `Lazy[T]` value holding the container. Nothing is resolved yet.
 - Any other parameter is resolved from the **unnamed** binding of its exact type. If that binding is missing, the call fails with `failed resolving argument <type>`.
 
-Named bindings are never injected automatically. You can only reach them with `ResolveNamed` or `ResolveAll`.
+Named bindings are never injected automatically. You can only reach them with `GetNamed`, `GetAll`, `ResolveNamed` or `ResolveAll`.
 
 ### ResolveAll
 
-`ResolveAll(&slice)` resolves every binding, named and unnamed, registered under the slice's element type and stores them in the slice. If there are no bindings it leaves the slice alone and returns `nil`.
+`ResolveAll(&slice)` resolves every binding, named and unnamed, registered under the slice's element type and stores them in the slice. If there are no bindings it leaves the slice alone and returns `nil`. `GetAll[T]()` does the same with a new slice, so its result is empty when there are no bindings.
 
 ## Lazy dependencies
 
-`Lazy[T]` is a struct holding a `*Container`, with a `Resolve() (T, error)` method that calls `Container.Resolve`. Because `T` is resolved only when `Resolve` is called, two services can depend on each other as long as one side takes a `Lazy`.
+`Lazy[T]` is a struct holding a `*Container`, with a `Resolve() (T, error)` method that resolves `T` the same way as `Get[T]`. Because `T` is resolved only when `Resolve` is called, two services can depend on each other as long as one side takes a `Lazy`.
 
 A `Lazy[T]` parameter is recognised by reflection: any struct type whose name starts with `Lazy[` (see `isLazy`).
 
@@ -129,22 +136,18 @@ di.Bind(func() Database { return NewPostgresDB() })
 ```go
 func As[T any]() BindOption                                         // container.go
 func BindAs[T any](resolver interface{}, options ...BindOption) error // global.go
+func (c *Container) BindAs[T any](resolver any, options ...BindOption) error // generic.go, Go 1.27
 
 c.Bind(NewPostgresDB, di.As[Database]())
+c.BindAs[Database](NewPostgresDB)
 di.BindAs[Database](NewPostgresDB)
 ```
 
-### Why an option, not a new method
+### Why an option as the base
 
-Go methods can't take type parameters, so `c.BindAs[T](...)` can't be written. Several shapes were possible:
+`As[T]()` works with every `Bind*` method and on every supported Go version, and combines with `WithName`, `WithTransient` and `WithEager`. `BindAs[T]` is a shorthand for it.
 
-| Option | Verdict |
-| --- | --- |
-| `As[T]()` bind option | **Chosen.** Works with every existing `Bind*` method, on the global container and on `*Container`, and combines with `WithName`, `WithTransient` and `WithEager` without new API. |
-| Package function `BindAs[T](c *Container, ...)` | Would clash with the global `BindAs` name and doubles the API. |
-| Make `Bind` itself generic | Would break every existing caller and the type-inference design. |
-
-`BindAs[T]` is still provided for the global container as a shorthand, since that is where the README examples live.
+Making `Bind` itself generic would break every existing caller and gain nothing. Go can't express "a constructor whose result implements `T`", because a type parameter can't be used as a constraint. Assignability is therefore checked when binding, not at compile time.
 
 ### Mechanics
 
@@ -155,6 +158,17 @@ Go methods can't take type parameters, so `c.BindAs[T](...)` can't be written. S
 - Nothing changes on the resolution path. The cached instance is still the concrete value (for example `*postgresDB` boxed in `any`). The reflection operations used to deliver it (`Value.Set`, `Value.Call`, `reflect.Append`) all accept a value assignable to the destination type, and the bind-time check guarantees that.
 - Only `T` is registered. The concrete type is **not** also bound, so resolving `*postgresDB` fails unless it is bound separately. Registering both automatically would create two separate singletons for one constructor, which is surprising.
 
+## Generic methods
+
+Go supports type parameters on methods since 1.27. The typed API is built so that the module still supports Go 1.22:
+
+- The logic is in ordinary generic functions in `typed.go`. The package-level functions call them and work on every supported version.
+- `generic.go` holds only thin methods and starts with `//go:build go1.27`. The constraint raises the language version for that file, and older toolchains skip it.
+
+The pointer-based `Resolve*` methods stay for three reasons: generic methods can't implement interface methods, the target type may only be known at run time, and older toolchains don't have the generic methods.
+
+See [generic-methods-proposal.md](generic-methods-proposal.md) for the alternatives considered.
+
 ## Global container
 
 `global.go` keeps one package-level `*Container` created by `New()`, and each package function delegates to it. `Clear()` resets it, which tests use to isolate themselves.
@@ -162,14 +176,15 @@ Go methods can't take type parameters, so `c.BindAs[T](...)` can't be written. S
 ## Concurrency model
 
 - `Bind` and `Clear` take the container's **write lock** for the whole operation, including eager construction.
-- `Resolve*` take the **read lock** for the whole resolution, including all constructor calls in the dependency graph. Internally, `resolveArguments` reads `bindings` directly because the lock is already held.
+- `Resolve*` and `Get*` take the **read lock** for the whole resolution, including all constructor calls in the dependency graph. Internally, `resolveArguments` reads `bindings` directly because the lock is already held.
 - Singleton creation is serialised per binding by `binding.mutex`, so concurrent first resolves of the same type build it only once.
 - Cycle checks run under the read lock, before any binding mutex is taken. `generation` only changes under the write lock, so it is stable during a check. `checkedGen` is atomic because several readers may record the same check at once. Since every cycle is rejected before any mutex is locked, binding mutexes can't deadlock through a dependency cycle.
 
-Two things follow from this:
+Three things follow from this:
 
 - A constructor **must not call `Bind`** on the same container. It would deadlock waiting for the write lock while its caller holds the read lock.
 - Calling `Lazy.Resolve` *inside* a constructor takes the read lock a second time. `sync.RWMutex` read locks aren't reentrant, so this can deadlock if a `Bind` is waiting at the same moment. `Lazy` is meant to be resolved after construction, as in the examples.
+- Calling `Get*` or `Resolve*` inside a constructor has the same problem. It also hides the dependency from cycle detection, so two singletons that resolve each other this way deadlock on their mutexes. Constructors should take dependencies as parameters or as `Lazy[T]`.
 
 ## Error handling
 
@@ -180,9 +195,11 @@ Two things follow from this:
 | Parameter of the bound type | `can't depend on return type` / `can't depend on bound type` |
 | `As[T]` mismatch | `container: <ret> is not assignable to <T>` |
 | Dependency cycle not broken by `Lazy` | `circular dependency detected: <A> -> <B> -> <A>` (on `Resolve*`, or on `Bind` when eager) |
+| `Resolve*` target isn't a pointer, or is nil | `target must be a pointer` / `target must be a non-nil pointer` |
+| `BindValue` with a nil interface | `container: can't bind nil value as <T>` |
 | Constructor returns a nil interface | `resolver for <T> returned nil` |
 | Missing dependency while building | `failed resolving argument <type>` |
-| No binding on `Resolve` | `no binding found for type <T> with name '<name>'` |
+| No binding on `Resolve` or `Get` | `no binding found for type <T> with name '<name>'` |
 | Constructor returns an error | Returned as-is from `Resolve` (or from `Bind` when eager) |
 
 ## Known limitations

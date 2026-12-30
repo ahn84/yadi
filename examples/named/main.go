@@ -30,11 +30,9 @@ func main() {
 		return &SmsMessenger{}
 	})
 
-	var emailMessenger Messenger
-	di.ResolveNamed(&emailMessenger, "email")
+	emailMessenger, _ := di.GetNamed[Messenger]("email")
 	emailMessenger.Send("Hello from email!")
 
-	var smsMessenger Messenger
-	di.ResolveNamed(&smsMessenger, "sms")
+	smsMessenger, _ := di.GetNamed[Messenger]("sms")
 	smsMessenger.Send("Hello from SMS!")
 }

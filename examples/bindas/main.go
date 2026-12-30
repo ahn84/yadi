@@ -25,8 +25,10 @@ func main() {
 	// Bind the constructor as the Greeter interface
 	di.BindAs[Greeter](NewSimpleGreeter)
 
-	var greeter Greeter
-	di.Resolve(&greeter)
+	greeter, err := di.Get[Greeter]()
+	if err != nil {
+		panic(err)
+	}
 
 	fmt.Println(greeter.Greet())
 }

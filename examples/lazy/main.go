@@ -32,8 +32,7 @@ func main() {
 		return &Service2{Service1: s1}
 	})
 
-	var s1 *Service1
-	di.Resolve(&s1)
+	s1, _ := di.Get[*Service1]()
 
 	s1.Do()
 }

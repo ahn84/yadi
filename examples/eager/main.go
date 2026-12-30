@@ -15,7 +15,6 @@ func main() {
 	fmt.Println("Binding done.")
 
 	fmt.Println("Resolving...")
-	var s string
-	di.Resolve(&s)
+	s, _ := di.Get[string]()
 	fmt.Println("Resolved:", s)
 }

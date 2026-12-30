@@ -30,8 +30,7 @@ func main() {
 		return &ServiceB{}
 	})
 
-	var services []Initializable
-	di.ResolveAll(&services)
+	services, _ := di.GetAll[Initializable]()
 
 	for _, s := range services {
 		s.Initialize()

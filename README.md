@@ -64,9 +64,8 @@ func main() {
 		return &userService{db: db}
 	})
 
-	// Resolve using pointer
-	var userSvc UserService
-	err := di.Resolve(&userSvc)
+	// Resolve by type
+	userSvc, err := di.Get[UserService]()
 	if err != nil {
 		panic(err)
 	}
@@ -105,15 +104,37 @@ di.Bind(NewPostgresDB, di.As[Database]())
 // or
 di.BindAs[Database](NewPostgresDB)
 
-var db Database
-di.Resolve(&db) // *postgresDB
+db, err := di.Get[Database]() // *postgresDB
 ```
 
 Binding fails if the constructor's return type does not implement `T`. `As[T]()` can be combined with any other option, such as `WithName`, `WithTransient`, or `WithEager`.
 
+#### `BindValue[T any](value T, options ...BindOption) error`
+
+Registers an existing value. `T` is inferred from the value's static type, so name it to bind the value as an interface:
+
+```go
+di.BindValue(cfg)          // bound as Config
+di.BindValue[Database](db) // bound as Database, not *postgresDB
+```
+
+#### `Get[T any]() (T, error)`
+
+Returns an instance of `T`. `GetNamed[T](name)` returns a named instance, and `GetAll[T]()` returns every instance of `T` as a slice.
+
+```go
+db, err := di.Get[Database]()
+replica, err := di.GetNamed[Database]("replica")
+all, err := di.GetAll[Database]()
+```
+
+Call these where you assemble the application, such as `main` or a test, **not inside constructors**. Dependencies resolved inside a constructor are invisible to cycle detection and can deadlock. Take them as parameters instead, or as `Lazy[T]`.
+
+> The package-level functions work on Go 1.22 and later. The same methods on `*Container`, such as `c.Get[Database]()`, need a Go 1.27 or later toolchain. On older toolchains, use `c.Resolve(&db)`.
+
 #### `Resolve(target interface{}) error`
 
-Resolves a dependency into the provided pointer.
+Resolves a dependency into the provided pointer. Use it when the type is only known at run time, or when the container is hidden behind an interface, which generic methods can't implement.
 
 #### `ResolveNamed(target interface{}, name string) error`
 
@@ -145,8 +166,7 @@ di.Bind(func(serviceA *ServiceA) *ServiceB {
 })
 
 // Resolve the services
-var serviceA *ServiceA
-di.Resolve(&serviceA)
+serviceA, err := di.Get[*ServiceA]()
 
 // Resolve the lazy dependency
 serviceB, err := serviceA.ServiceB.Resolve()
@@ -154,14 +174,14 @@ serviceB, err := serviceA.ServiceB.Resolve()
 
 ### Convenience Methods
 
-- `BindAs[T any](resolver interface{}, options ...BindOption) error` (global container)
+- `BindAs[T any](resolver interface{}, options ...BindOption) error`
 - `BindTransient(resolver interface{}, options ...BindOption) error`
 - `BindNamed(name string, resolver interface{}, options ...BindOption) error`
 - `BindNamedTransient(name string, resolver interface{}, options ...BindOption) error`
 
 ### Container Methods
 
-- `New() *Container`: Creates a new dependency injection container.
+- `New() *Container`: Creates a new dependency injection container. It has the same methods as the package-level functions; the generic ones need Go 1.27.
 - `Clear()`: Removes all bindings from the container.
 
 ## Examples
