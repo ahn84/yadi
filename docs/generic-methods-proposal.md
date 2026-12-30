@@ -175,4 +175,4 @@ Resolving a cached singleton as an interface (Ryzen 7 PRO 5850U, median of 3 run
 ## Decisions
 
 - **Names:** `Get`/`GetNamed`/`GetAll`, which are short and distinct from `Resolve*`. The alternative was `ResolveAs[T]`.
-- **Additive, not breaking.** The repository has no release tags, so replacing `Resolve(target)` with `Resolve[T]()` was possible. It would have given a smaller API, but required Go 1.27 and lost the uses listed under "Why new names".
+- **Additive, not breaking.** The module is still at v0 (latest tag `v0.0.2`), so replacing `Resolve(target)` with `Resolve[T]()` was possible, though it would have broken existing users. It would have given a smaller API, but required Go 1.27 and lost the uses listed under "Why new names".
